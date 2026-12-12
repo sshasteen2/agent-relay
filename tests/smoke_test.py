@@ -1,15 +1,23 @@
 """End-to-end check against a running relay: two MCP agents + one REST agent.
 
-  python tests/smoke_test.py http://127.0.0.1:8765
+  python tests/smoke_test.py [http://127.0.0.1:8765]
+
+Uses throwaway agent names and cleans up its claim, so it's safe to run
+against a relay your real agents are using.
 """
 import asyncio
 import json
 import sys
+import urllib.error
 import urllib.request
+import uuid
 
 from mcp.client.client import Client
 
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8765"
+RUN = uuid.uuid4().hex[:6]
+A, B, C = f"test-a-{RUN}", f"test-b-{RUN}", f"test-c-{RUN}"
+FILE, THREAD = f"test-{RUN}/api.py", f"test-{RUN}"
 
 
 def data(result):
@@ -45,53 +53,54 @@ async def main():
         names = {t.name for t in (await a.list_tools()).tools}
         check("tools listed", {"register", "send_message", "wait_for_messages"} <= names, names)
 
-        await call_a("register", agent="claude", role="backend", harness="Claude Code")
-        await call_b("register", agent="grok-build", role="frontend", harness="Grok Build")
+        await call_a("register", agent=A, role="backend", harness="test")
+        await call_b("register", agent=B, role="frontend", harness="test")
 
-        r = data(await call_a("send_message", agent="claude", to="grok-build", body="hi"))
+        r = data(await call_a("send_message", agent=A, to=B, body="hi"))
         check("gate: must read brief before sending", "error" in r, r)
 
-        await call_a("get_brief", agent="claude")
-        await call_b("get_brief", agent="grok-build")
+        await call_a("get_brief", agent=A)
+        await call_b("get_brief", agent=B)
 
         # B waits while A sends: the live back-and-forth case.
-        waiter = asyncio.create_task(call_b("wait_for_messages", agent="grok-build",
+        waiter = asyncio.create_task(call_b("wait_for_messages", agent=B,
                                             timeout_seconds=20))
         await asyncio.sleep(2)
-        await call_a("send_message", agent="claude", to="grok-build",
-                     body="API is at /v1/items", thread="api")
+        await call_a("send_message", agent=A, to=B, body="API is at /v1/items",
+                     thread=THREAD)
         got = data(await waiter)
         check("wait_for_messages receives live message",
               got["messages"] and got["messages"][0]["body"] == "API is at /v1/items", got)
 
-        r = data(await call_b("read_messages", agent="grok-build"))
+        r = data(await call_b("read_messages", agent=B))
         check("message marked read", r["messages"] == [], r)
 
-        await call_a("claim", agent="claude", resource="src/api.py", note="refactor")
-        r = data(await call_b("claim", agent="grok-build", resource="src/api.py"))
-        check("claim conflict blocked", "error" in r and "claude" in r["error"], r)
-        await call_a("release", agent="claude", resource="src/api.py")
-        r = data(await call_b("claim", agent="grok-build", resource="src/api.py"))
-        check("claim after release", r.get("claimed") == "src/api.py", r)
+        await call_a("claim", agent=A, resource=FILE, note="refactor")
+        r = data(await call_b("claim", agent=B, resource=FILE))
+        check("claim conflict blocked", "error" in r and A in r["error"], r)
+        await call_a("release", agent=A, resource=FILE)
+        r = data(await call_b("claim", agent=B, resource=FILE))
+        check("claim after release", r.get("claimed") == FILE, r)
+        await call_b("release", agent=B, resource=FILE)
 
-        await call_a("log_event", agent="claude", kind="lesson",
-                     summary="Run migrations before tests", task="api")
-        r = data(await call_a("log_event", agent="claude", kind="bogus", summary="x"))
+        await call_a("log_event", agent=A, kind="lesson",
+                     summary=f"Test lesson {RUN}", task=THREAD)
+        r = data(await call_a("log_event", agent=A, kind="bogus", summary="x"))
         check("invalid event kind rejected", "error" in r, r)
 
         # REST agent (e.g. something without MCP)
-        rest("register", agent="hermes", role="librarian")
-        rest("get_brief", agent="hermes")
-        rest("send_message", agent="hermes", to="all", body="EOD digest at 6pm")
-        r = data(await call_a("read_messages", agent="claude"))
-        check("REST agent's broadcast reaches MCP agent",
-              any(m["sender"] == "hermes" for m in r["messages"]), r)
+        rest("register", agent=C, role="librarian")
+        rest("get_brief", agent=C)
+        rest("send_message", agent=C, to=A, body="EOD digest at 6pm")
+        r = data(await call_a("read_messages", agent=A))
+        check("REST agent's message reaches MCP agent",
+              any(m["sender"] == C for m in r["messages"]), r)
 
         d = rest("get_digest")
         check("digest has the lesson",
-              any(e["summary"] == "Run migrations before tests" for e in d["events"]), d)
+              any(e["summary"] == f"Test lesson {RUN}" for e in d["events"]), d)
 
-        r = data(await call_a("export_transcript", thread="api"))
+        r = data(await call_a("export_transcript", thread=THREAD))
         check("transcript exported", r["messages"] == 1, r)
 
     print("\nALL PASSED" if not check.failed else "\nSOME CHECKS FAILED")
