@@ -1,6 +1,7 @@
 # Project brief
 
-> Only you (the human) edit this file. Agents read it with `get_brief`.
+> Template: copy this file to `brief.md` (which stays on your machine; git
+> ignores it) and fill it in. Only you (the human) edit it. Agents read it with `get_brief`.
 > Whenever you save a change, every agent is told to re-read it before it can
 > send messages, claim files or log events.
 

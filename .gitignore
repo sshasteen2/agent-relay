@@ -2,3 +2,5 @@
 __pycache__/
 relay.db*
 exports/
+brief.md
+.Rhistory

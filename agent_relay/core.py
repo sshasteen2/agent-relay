@@ -71,7 +71,9 @@ def _read(path: Path | str | None) -> str:
 
 
 def brief_text() -> str:
-    text = _read(BRIEF_PATH) or "(No brief yet. The human writes it in brief.md.)"
+    text = _read(BRIEF_PATH) or (
+        "(No brief yet. The human creates it by copying brief.example.md to "
+        "brief.md in the relay folder. Ask human if you need direction.)")
     lessons = _read(LESSONS_PATH)
     if lessons.strip():
         text += "\n\n---\n\n# Lessons from past work\n\n" + lessons

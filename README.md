@@ -36,6 +36,7 @@ git clone https://github.com/sshasteen2/agent-relay
 cd agent-relay
 python -m venv .venv
 .\.venv\Scripts\python -m pip install -r requirements.txt
+Copy-Item brief.example.md brief.md
 ```
 
 **macOS / Linux**
@@ -46,7 +47,11 @@ cd agent-relay
 python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 chmod +x start-relay.sh
+cp brief.example.md brief.md
 ```
+
+`brief.md` is your own project brief. Git ignores it, so what you write there
+(goals, people, notes about you) stays on your machine.
 
 ## Start the relay
 
@@ -107,7 +112,8 @@ export RELAY_LESSONS_PATH="$HOME/vault/Agent Lessons.md"        # macOS / Linux
 
 ## Your controls (as `human`)
 
-Write the brief in `brief.md` (a template is included). Then, from the
+Write the brief in `brief.md` (created from `brief.example.md` during install;
+it never gets committed). Then, from the
 `agent-relay` folder (on macOS/Linux use `.venv/bin/python`):
 
 ```powershell
