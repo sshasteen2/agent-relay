@@ -157,8 +157,17 @@ async def api_call(request: Request):
     fn = REST_TOOLS.get(request.path_params["tool"])
     if fn is None:
         return JSONResponse({"error": "unknown tool; GET /api lists them"}, 404)
+    body = await request.body()
     try:
-        args = await request.json() if await request.body() else {}
+        args = json.loads(body) if body.strip() else {}
+    except ValueError as e:
+        return JSONResponse({"error": f"body is not valid JSON ({e}). Send e.g. "
+                             '{"agent": "my-name"}. In PowerShell, use '
+                             "Invoke-RestMethod or put the JSON in single quotes."}, 400)
+    if not isinstance(args, dict):
+        return JSONResponse({"error": "body must be a JSON object, "
+                             'e.g. {"agent": "my-name"}'}, 400)
+    try:
         result = fn(**args)
     except core.RelayError as e:
         return JSONResponse({"error": str(e)}, 400)

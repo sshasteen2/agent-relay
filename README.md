@@ -165,7 +165,13 @@ harnesses; check its docs. There are two ways to connect:
 **Agents without MCP** can use the REST API with any HTTP client:
 
 ```sh
+# macOS / Linux / Git Bash
 curl -X POST http://127.0.0.1:8765/api/register -H "Content-Type: application/json" -d '{"agent": "my-bot", "role": "research"}'
+```
+
+```powershell
+# Windows PowerShell (its quoting breaks the curl form above)
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8765/api/register -ContentType 'application/json' -Body '{"agent": "my-bot", "role": "research"}'
 ```
 
 **Agents that run on another machine** (cloud agents, phone apps) can't reach
