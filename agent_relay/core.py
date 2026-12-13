@@ -39,7 +39,14 @@ CREATE TABLE IF NOT EXISTS events (
 CREATE TABLE IF NOT EXISTS proposals (
     id INTEGER PRIMARY KEY AUTOINCREMENT, agent TEXT, proposal TEXT,
     status TEXT DEFAULT 'pending', created_at TEXT);
+CREATE TABLE IF NOT EXISTS standby (
+    agent TEXT PRIMARY KEY, since TEXT, until TEXT);
 """
+
+STANDBY_HINT = ("Handle these, then call wait_for_messages again to stay on "
+                "standby, unless human told you to stop.")
+STANDBY_TIMEOUT_HINT = ("No new messages. Call wait_for_messages again to keep "
+                        "standing by, unless human told you to stop.")
 
 
 class RelayError(Exception):
@@ -121,7 +128,10 @@ def register(agent: str, role: str = "", harness: str = "") -> dict:
 def list_agents() -> list[dict]:
     with _db() as con:
         return _rows(con.execute(
-            "SELECT name, role, harness, last_seen FROM agents ORDER BY name"))
+            "SELECT a.name, a.role, a.harness, a.last_seen, "
+            "CASE WHEN s.until > ? THEN s.since END AS on_standby_since "
+            "FROM agents a LEFT JOIN standby s ON s.agent = a.name ORDER BY a.name",
+            (now(),)))
 
 
 def get_brief(agent: str) -> dict:
@@ -194,6 +204,34 @@ def unread_count(agent: str) -> int:
             f"SELECT COUNT(*) FROM messages m WHERE {_FOR_ME} AND NOT EXISTS "
             "(SELECT 1 FROM reads r WHERE r.agent=:me AND r.message_id=m.id)",
             {"me": agent}).fetchone()[0]
+
+
+async def wait_for_messages(agent: str, timeout_seconds: int = 240) -> dict:
+    """Block until a message for `agent` arrives or the timeout passes.
+    While waiting, the agent shows as on standby in list_agents."""
+    import asyncio
+
+    timeout = max(1, min(int(timeout_seconds), 600))
+    with _db() as con:
+        _agent(con, agent)
+        start = datetime.now(timezone.utc)
+        con.execute("INSERT OR REPLACE INTO standby VALUES (?,?,?)",
+                    (agent, start.isoformat(timespec="seconds"),
+                     (start + timedelta(seconds=timeout + 5)).isoformat(timespec="seconds")))
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    try:
+        while True:
+            if unread_count(agent):
+                out = read_messages(agent)
+                out["next"] = STANDBY_HINT
+                return out
+            if loop.time() >= deadline:
+                return {"messages": [], "next": STANDBY_TIMEOUT_HINT}
+            await asyncio.sleep(1.5)
+    finally:
+        with _db() as con:
+            con.execute("DELETE FROM standby WHERE agent=?", (agent,))
 
 
 def read_thread(thread: str = "general", limit: int = 50) -> list[dict]:
@@ -275,7 +313,10 @@ def _digest_md(d: dict) -> str:
     for kind in EVENT_KINDS:
         items = [e for e in d["events"] if e["kind"] == kind]
         if items:
-            out.append(f"## {kind.replace('_', ' ').title()}s\n")
+            heading = {"task_done": "Finished tasks", "mistake": "Mistakes",
+                       "decision": "Decisions", "lesson": "Lessons",
+                       "blocker": "Blockers", "note": "Notes"}[kind]
+            out.append(f"## {heading}\n")
             for e in items:
                 task = f" [{e['task']}]" if e["task"] else ""
                 out.append(f"- **{e['agent']}**{task}: {e['summary']}")

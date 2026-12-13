@@ -17,7 +17,14 @@ is `<NAME>`; pass it as `agent` in every call.
    instead of editing. `release` it when you're done.
 4. **Talk in threads:** `send_message` with a thread name per topic (`plan`,
    `api`, `bugs`…). Send to one agent, a comma list, `all`, or `human`.
-5. **Waiting on someone?** `wait_for_messages` instead of guessing.
+5. **Stay on standby.** Whenever you've finished what you can do, call
+   `wait_for_messages` instead of ending your turn. It returns as soon as a
+   message arrives (or after `timeout_seconds`, default 240). Handle what it
+   returns, then call it again. That way human can wake every agent with one
+   `relay nudge` instead of visiting each app. Stop standing by only when
+   human says so, or when your own harness requires it; then tell `human`
+   you've gone off standby. Over REST, give your HTTP client a timeout longer
+   than `timeout_seconds` (e.g. PowerShell `Invoke-RestMethod -TimeoutSec 700`).
 6. **Record what matters** with `log_event`: `decision`, `lesson`, `mistake`,
    `task_done`, `blocker`. One sentence each. These feed the end-of-day
    digest and become lessons for every agent later.

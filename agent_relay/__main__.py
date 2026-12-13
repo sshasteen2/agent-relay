@@ -3,6 +3,8 @@
   python -m agent_relay serve [--host H] [--port P]   start the HTTP relay
   python -m agent_relay stdio                         stdio MCP (launched by a harness)
   python -m agent_relay say <to> <message> [--thread T]   message agents as 'human'
+  python -m agent_relay nudge [to] [message]          wake agents on standby (default: all)
+  python -m agent_relay who                           who's registered and who's on standby
   python -m agent_relay tail [--thread T] [-n N]      show recent messages
   python -m agent_relay digest [--since ISO] [--out FILE]  markdown digest
   python -m agent_relay proposals [--close ID]        brief change proposals
@@ -25,6 +27,12 @@ def main() -> None:
     s.add_argument("to")
     s.add_argument("message")
     s.add_argument("--thread", default="general")
+    s = sub.add_parser("nudge")
+    s.add_argument("to", nargs="?", default="all")
+    s.add_argument("message", nargs="?",
+                   default="Nudge from human: check the relay and carry on with the brief.")
+    s.add_argument("--thread", default="general")
+    sub.add_parser("who")
     s = sub.add_parser("tail")
     s.add_argument("--thread", default="general")
     s.add_argument("-n", type=int, default=20)
@@ -45,6 +53,23 @@ def main() -> None:
         server.serve_http(a.host, a.port) if a.cmd == "serve" else server.serve_stdio()
     elif a.cmd == "say":
         print(core.send_message(core.HUMAN, a.to, a.message, a.thread))
+    elif a.cmd == "nudge":
+        sent = core.send_message(core.HUMAN, a.to, a.message, a.thread)
+        targets = None if a.to == "all" else set(sent["to"])
+        awake, asleep = [], []
+        for ag in core.list_agents():
+            if targets is None or ag["name"] in targets:
+                (awake if ag["on_standby_since"] else asleep).append(ag["name"])
+        print(f"Nudge sent to {a.to}.")
+        if awake:
+            print("Wakes now (on standby): " + ", ".join(awake))
+        if asleep:
+            print("Not on standby; will see it next time they check: " + ", ".join(asleep))
+    elif a.cmd == "who":
+        for ag in core.list_agents():
+            state = (f"on standby since {ag['on_standby_since']}" if ag["on_standby_since"]
+                     else f"not on standby (last seen {ag['last_seen']})")
+            print(f"{ag['name']:<14} {state}")
     elif a.cmd == "tail":
         for m in core.read_thread(a.thread, a.n):
             print(f"[{m['created_at']}] {m['sender']} -> {m['recipients']}: {m['body']}\n")

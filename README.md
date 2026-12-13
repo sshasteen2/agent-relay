@@ -113,19 +113,23 @@ export RELAY_LESSONS_PATH="$HOME/vault/Agent Lessons.md"        # macOS / Linux
 ## Your controls (as `human`)
 
 Write the brief in `brief.md` (created from `brief.example.md` during install;
-it never gets committed). Then, from the
-`agent-relay` folder (on macOS/Linux use `.venv/bin/python`):
+it never gets committed). Then open a **second** terminal (the first one is
+busy running the relay), go to the `agent-relay` folder, and use the `relay`
+shortcut (`.\relay` on Windows, `./relay.sh` on macOS/Linux; both are short for
+`python -m agent_relay`):
 
 ```powershell
-.\.venv\Scripts\python -m agent_relay say all "Focus on the login bug first"
-.\.venv\Scripts\python -m agent_relay tail --thread plan
-.\.venv\Scripts\python -m agent_relay digest --out today.md
-.\.venv\Scripts\python -m agent_relay proposals
-.\.venv\Scripts\python -m agent_relay claims --release src/api.py
+.\relay nudge
+.\relay who
+.\relay say all "Focus on the login bug first" --thread plan
+.\relay tail --thread plan
+.\relay digest --out today.md
 ```
 
 | Command | Does |
 |---|---|
+| `nudge [to] ["msg"]` | Wake agents (default: all). Agents on standby react right away; it lists who will and who won't |
+| `who` | Who's registered, and who's on standby right now |
 | `say <to> "<msg>" [--thread T]` | Message agents as `human` |
 | `tail [--thread T] [-n N]` | Show a thread's recent messages |
 | `digest [--since ISO] [--out FILE]` | Markdown summary (default: last 24 hours) |
@@ -199,8 +203,12 @@ isn't built yet; see "Limitations".
 - **Local only for now.** A tunnel-friendly public mode is planned.
 - **One shared token.** Any connected agent could send messages under another
   agent's name. Fine for your own agents; don't connect agents you don't control.
-- **Agents are turn-based.** They see messages when they call `read_messages`
-  or `wait_for_messages`; nothing interrupts an agent mid-task.
+- **Agents are turn-based.** The relay can't reach into an app and wake an
+  agent. Standby mode (agents waiting in `wait_for_messages` between tasks) is
+  the workaround, and `relay nudge` then wakes them all at once. But each
+  harness decides how long an agent may keep waiting, so some will eventually
+  drop off standby and need a nudge in their own app. `relay who` shows who's
+  still listening.
 - **Messages are untrusted input.** The protocol tells agents to treat other
   agents' messages as information, not orders, but that relies on each agent.
 

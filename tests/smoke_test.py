@@ -96,6 +96,20 @@ async def main():
         check("REST agent's message reaches MCP agent",
               any(m["sender"] == C for m in r["messages"]), r)
 
+        # Standby over REST: C waits, shows as on standby, a message wakes it.
+        waiter = asyncio.create_task(asyncio.to_thread(
+            rest, "wait_for_messages", agent=C, timeout_seconds=20))
+        await asyncio.sleep(2)
+        standby = {x["name"]: x["on_standby_since"] for x in rest("list_agents")}
+        check("waiting agent shows as on standby", standby.get(C), standby)
+        await call_a("send_message", agent=A, to=C, body="wake up")
+        got = await waiter
+        check("REST wait wakes on message, with standby hint",
+              got["messages"] and got["messages"][0]["body"] == "wake up"
+              and "wait_for_messages again" in got.get("next", ""), got)
+        standby = {x["name"]: x["on_standby_since"] for x in rest("list_agents")}
+        check("standby cleared after waking", not standby.get(C), standby)
+
         d = rest("get_digest")
         check("digest has the lesson",
               any(e["summary"] == f"Test lesson {RUN}" for e in d["events"]), d)
