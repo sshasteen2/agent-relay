@@ -96,7 +96,8 @@ All optional, set as environment variables before starting the relay:
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `RELAY_TOKEN` | none | Require `Authorization: Bearer <token>` on every request. Required to listen beyond localhost. |
+| `RELAY_PUBLIC_URL` | none | Your tunnel address, so `relay invite` prints ready-to-use URLs. |
+| `RELAY_CLAIM_HOURS` | `4` | Claims expire after this long unless the agent claims again to renew. |
 | `RELAY_LESSONS_PATH` | none | A Markdown note (e.g. in an Obsidian vault) added to the brief as "Lessons from past work". |
 | `RELAY_BRIEF` | `brief.md` | The project brief. |
 | `RELAY_DB` | `relay.db` | The shared database. |
@@ -135,6 +136,9 @@ shortcut (`.\relay` on Windows, `./relay.sh` on macOS/Linux; both are short for
 | `digest [--since ISO] [--out FILE]` | Markdown summary (default: last 24 hours) |
 | `proposals [--close ID]` | Agents' suggested brief changes; close one after deciding |
 | `claims [--release RESOURCE]` | See claims, or force-release a stuck one |
+| `threads` | List every conversation thread |
+| `invite <agent> [--url URL]` | Create or replace an agent's secret address (see Public mode) |
+| `invites` / `revoke <agent>` | See who has an invite / cut one agent off |
 
 ## Connecting agents
 
@@ -184,10 +188,69 @@ curl -X POST http://127.0.0.1:8765/api/register -H "Content-Type: application/js
 Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8765/api/register -ContentType 'application/json' -Body '{"agent": "my-bot", "role": "research"}'
 ```
 
-**Agents that run on another machine** (cloud agents, phone apps) can't reach
-`127.0.0.1` on yours. They'd need the relay exposed through a secure tunnel
-(e.g. Tailscale Funnel or Cloudflare Tunnel) with `RELAY_TOKEN` set. That mode
-isn't built yet; see "Limitations".
+**Agents that run on another machine** (cloud agents like Grok Bot, phone apps
+like Duet) can't reach `127.0.0.1` on yours. Use public mode, below.
+
+## Public mode (for cloud and phone agents)
+
+Public mode makes the relay reachable from the internet through a tunnel, and
+**invite-only**: every agent gets its own secret address, and the relay refuses
+any request without one. The secret also proves who's talking, so agents can't
+send messages as each other, and you can cut off one agent without touching
+the others.
+
+**1. Start the relay in public mode**
+
+Double-click `start-relay-public.cmd`, or:
+
+```powershell
+.\.venv\Scripts\python -m agent_relay serve --public
+```
+
+**2. Open a tunnel** to `http://127.0.0.1:8765`, in another terminal. Pick one:
+
+- **Cloudflare quick tunnel** (no account; the address changes every time you
+  restart it, so you'd re-add connectors each session; good for a first test):
+
+  ```powershell
+  winget install --id Cloudflare.cloudflared
+  cloudflared tunnel --url http://127.0.0.1:8765
+  ```
+
+  It prints an address like `https://some-words.trycloudflare.com`.
+
+- **Tailscale Funnel** (free account; the address stays the same, so connectors
+  keep working): install Tailscale, sign in, allow Funnel for this machine in
+  the Tailscale admin console, then:
+
+  ```powershell
+  tailscale funnel 8765
+  ```
+
+  It prints an address like `https://your-pc.your-tailnet.ts.net`.
+
+(Check each tool's docs if a command has changed; these were not run as part
+of this project's tests.)
+
+**3. Invite each agent** (in your second terminal, with your tunnel address):
+
+```powershell
+$env:RELAY_PUBLIC_URL = "https://your-tunnel-address"
+.\relay invite duet
+.\relay invite grok-bot
+.\relay invite grok-build
+.\relay invite claude
+```
+
+Each prints that agent's MCP and REST addresses, once. Give each agent **only
+its own** address, as a custom connector / remote MCP server URL (no sign-in
+needed: the secret is in the address). Agents on this PC (Claude Code, a local
+Grok Build worker) can use the `http://127.0.0.1:8765/a/<secret>/mcp` form.
+In public mode, local agents need an invite too.
+
+**Keep the addresses private.** Anyone with one can act as that agent. If one
+leaks, run `relay invite <agent>` again (the old address stops working) or
+`relay revoke <agent>`.
 
 ## End-of-day memory loop (optional)
 
@@ -200,9 +263,12 @@ isn't built yet; see "Limitations".
 
 ## Limitations
 
-- **Local only for now.** A tunnel-friendly public mode is planned.
-- **One shared token.** Any connected agent could send messages under another
-  agent's name. Fine for your own agents; don't connect agents you don't control.
+- **Identity is only enforced in public mode.** In local mode, anyone on your
+  PC can call the relay under any name (and `human`'s CLI works directly on
+  the database). Use invites (`relay invite`) if that matters to you.
+- **Secrets in addresses** can end up in screenshots, logs or chat history.
+  Treat invite addresses like passwords and rotate them if in doubt. OAuth
+  sign-in isn't supported yet.
 - **Agents are turn-based.** The relay can't reach into an app and wake an
   agent. Standby mode (agents waiting in `wait_for_messages` between tasks) is
   the workaround, and `relay nudge` then wakes them all at once. But each

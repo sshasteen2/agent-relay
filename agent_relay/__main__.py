@@ -1,7 +1,11 @@
 """Command line for running the relay and for you, the human.
 
-  python -m agent_relay serve [--host H] [--port P]   start the HTTP relay
+  python -m agent_relay serve [--public] [--host H] [--port P]   start the HTTP relay
   python -m agent_relay stdio                         stdio MCP (launched by a harness)
+  python -m agent_relay invite <agent> [--url URL]    create/replace an agent's secret URL
+  python -m agent_relay revoke <agent>                cut off an agent's invite
+  python -m agent_relay invites                       who has an invite
+  python -m agent_relay threads                       list conversation threads
   python -m agent_relay say <to> <message> [--thread T]   message agents as 'human'
   python -m agent_relay nudge [to] [message]          wake agents on standby (default: all)
   python -m agent_relay who                           who's registered and who's on standby
@@ -11,9 +15,34 @@
   python -m agent_relay claims [--release RESOURCE]   see or force-release claims
 """
 import argparse
+import os
 import sys
 
 from . import core
+
+
+def _print_invite(agent: str, token: str, url: str) -> None:
+    local = "http://127.0.0.1:8765"
+    public = url.rstrip("/") if url else "https://<your-tunnel-address>"
+    print(f"""Invite for '{agent}'. Treat these like a password; this is the only time
+the secret is shown. Run 'relay invite {agent}' again to replace it.
+
+  From the internet (through your tunnel):
+    MCP:   {public}/a/{token}/mcp
+    REST:  {public}/a/{token}/api
+
+  From this PC (Claude Code, local workers):
+    MCP:   {local}/a/{token}/mcp
+    REST:  {local}/a/{token}/api
+
+  Or any address above without /a/..., plus the header:
+    Authorization: Bearer {token}
+
+The relay knows it's '{agent}' from this secret, so the agent can leave out
+the 'agent' argument.""")
+    if not url:
+        print("\nTip: pass --url https://... (or set RELAY_PUBLIC_URL) to print the "
+              "real tunnel address.")
 
 
 def main() -> None:
@@ -22,7 +51,16 @@ def main() -> None:
     s = sub.add_parser("serve")
     s.add_argument("--host", default="127.0.0.1")
     s.add_argument("--port", type=int, default=8765)
+    s.add_argument("--public", action="store_true",
+                   help="invite-only mode, for exposing through a tunnel")
     sub.add_parser("stdio")
+    s = sub.add_parser("invite")
+    s.add_argument("agent")
+    s.add_argument("--url", default=os.environ.get("RELAY_PUBLIC_URL", ""))
+    s = sub.add_parser("revoke")
+    s.add_argument("agent")
+    sub.add_parser("invites")
+    sub.add_parser("threads")
     s = sub.add_parser("say")
     s.add_argument("to")
     s.add_argument("message")
@@ -50,7 +88,20 @@ def main() -> None:
 
     if a.cmd in ("serve", "stdio"):
         from . import server
-        server.serve_http(a.host, a.port) if a.cmd == "serve" else server.serve_stdio()
+        server.serve_http(a.host, a.port, a.public) if a.cmd == "serve" \
+            else server.serve_stdio()
+    elif a.cmd == "invite":
+        _print_invite(a.agent, core.create_invite(a.agent), a.url)
+    elif a.cmd == "revoke":
+        print(f"Revoked {a.agent}'s invite." if core.revoke_invite(a.agent)
+              else f"{a.agent} had no invite.")
+    elif a.cmd == "invites":
+        for i in core.list_invites() or [{"agent": "(none yet)", "created_at": ""}]:
+            print(f"{i['agent']:<14} {i['created_at']}")
+    elif a.cmd == "threads":
+        for t in core.list_threads():
+            print(f"{t['thread']:<20} {t['messages']:>4} msgs  last {t['last_message']}  "
+                  f"({t['participants']})")
     elif a.cmd == "say":
         print(core.send_message(core.HUMAN, a.to, a.message, a.thread))
     elif a.cmd == "nudge":

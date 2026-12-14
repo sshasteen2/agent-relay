@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import secrets
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -17,6 +18,7 @@ DB_PATH = Path(os.environ.get("RELAY_DB", ROOT / "relay.db"))
 BRIEF_PATH = Path(os.environ.get("RELAY_BRIEF", ROOT / "brief.md"))
 LESSONS_PATH = os.environ.get("RELAY_LESSONS_PATH")  # optional, e.g. an Obsidian note
 EXPORT_DIR = Path(os.environ.get("RELAY_EXPORT_DIR", ROOT / "exports"))
+CLAIM_HOURS = float(os.environ.get("RELAY_CLAIM_HOURS", "4"))  # claims expire after this
 
 HUMAN = "human"
 EVENT_KINDS = ("decision", "lesson", "mistake", "task_done", "blocker", "note")
@@ -41,6 +43,8 @@ CREATE TABLE IF NOT EXISTS proposals (
     status TEXT DEFAULT 'pending', created_at TEXT);
 CREATE TABLE IF NOT EXISTS standby (
     agent TEXT PRIMARY KEY, since TEXT, until TEXT);
+CREATE TABLE IF NOT EXISTS invites (
+    agent TEXT PRIMARY KEY, token_hash TEXT UNIQUE, created_at TEXT);
 """
 
 STANDBY_HINT = ("Handle these, then call wait_for_messages again to stay on "
@@ -105,6 +109,45 @@ def _require_current_brief(con, name: str) -> None:
         raise RelayError(
             "The project brief is new or has changed since you last read it. "
             "Call get_brief, then retry.")
+
+
+# ---------------------------------------------------------------- invites
+# Each agent gets its own secret. Requests made with it are bound to that
+# agent's name, so agents can't speak as each other. Only hashes are stored.
+
+def _hash(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def create_invite(agent: str) -> str:
+    """Create (or replace) an agent's secret and return it. Shown once."""
+    if not NAME_RE.match(agent) or agent in (HUMAN, "all"):
+        raise RelayError("Name must be 1-40 letters, digits, '_', '.', '-' "
+                         "and not 'human' or 'all'.")
+    token = secrets.token_urlsafe(24)
+    with _db() as con:
+        con.execute("INSERT OR REPLACE INTO invites VALUES (?,?,?)",
+                    (agent, _hash(token), now()))
+    return token
+
+
+def revoke_invite(agent: str) -> bool:
+    with _db() as con:
+        return con.execute("DELETE FROM invites WHERE agent=?", (agent,)).rowcount > 0
+
+
+def list_invites() -> list[dict]:
+    with _db() as con:
+        return _rows(con.execute("SELECT agent, created_at FROM invites ORDER BY agent"))
+
+
+def agent_for_token(token: str) -> str | None:
+    if not token:
+        return None
+    with _db() as con:
+        row = con.execute("SELECT agent FROM invites WHERE token_hash=?",
+                          (_hash(token),)).fetchone()
+    return row["agent"] if row else None
 
 
 # ---------------------------------------------------------------- agents
@@ -234,6 +277,15 @@ async def wait_for_messages(agent: str, timeout_seconds: int = 240) -> dict:
             con.execute("DELETE FROM standby WHERE agent=?", (agent,))
 
 
+def list_threads() -> list[dict]:
+    """Every thread, most recently active first."""
+    with _db() as con:
+        return _rows(con.execute(
+            "SELECT thread, COUNT(*) AS messages, MAX(created_at) AS last_message, "
+            "GROUP_CONCAT(DISTINCT sender) AS participants "
+            "FROM messages GROUP BY thread ORDER BY last_message DESC"))
+
+
 def read_thread(thread: str = "general", limit: int = 50) -> list[dict]:
     with _db() as con:
         rows = _rows(con.execute(
@@ -244,9 +296,18 @@ def read_thread(thread: str = "general", limit: int = 50) -> list[dict]:
 
 # ---------------------------------------------------------------- claims
 
+def _expire_claims(con) -> None:
+    cutoff = (datetime.now(timezone.utc) - timedelta(hours=CLAIM_HOURS)) \
+        .isoformat(timespec="seconds")
+    con.execute("DELETE FROM claims WHERE claimed_at < ?", (cutoff,))
+
+
 def claim(agent: str, resource: str, note: str = "") -> dict:
+    """Claim (or renew your claim on) a resource. Claims expire after
+    RELAY_CLAIM_HOURS unless renewed by claiming again."""
     with _db() as con:
         _require_current_brief(con, agent)
+        _expire_claims(con)
         held = con.execute("SELECT * FROM claims WHERE resource=?",
                            (resource,)).fetchone()
         if held and held["agent"] != agent:
@@ -255,7 +316,9 @@ def claim(agent: str, resource: str, note: str = "") -> dict:
                 f"{held['claimed_at']} ({held['note']}). Message them or wait.")
         con.execute("INSERT OR REPLACE INTO claims VALUES (?,?,?,?)",
                     (resource, agent, note, now()))
-    return {"claimed": resource}
+    return {"claimed": resource,
+            "expires_in_hours": CLAIM_HOURS,
+            "note": "Claim again to renew; release when done."}
 
 
 def release(agent: str, resource: str, force: bool = False) -> dict:
@@ -272,6 +335,7 @@ def release(agent: str, resource: str, force: bool = False) -> dict:
 
 def list_claims() -> list[dict]:
     with _db() as con:
+        _expire_claims(con)
         return _rows(con.execute("SELECT * FROM claims ORDER BY claimed_at"))
 
 
